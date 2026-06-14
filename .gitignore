@@ -1,0 +1,4 @@
+# Environment variables
+.env
+# Ignore __pycache__ in all subdirectories
+**/__pycache__/

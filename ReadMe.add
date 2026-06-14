@@ -1,0 +1,55 @@
+Project Structure
+
+SqlAIAgent/
+├── app/
+│   ├── main.py            # FastAPI app + lifespan startup
+│   ├── config.py          # Env-based settings (DB + API key)
+│   ├── database.py        # aiomysql pool, SELECT-only executor
+│   ├── schema_loader.py   # Loads live DDL from INFORMATION_SCHEMA (cached)
+│   ├── agent/
+│   │   ├── prompts.py     # System prompt template
+│   │   └── sql_agent.py   # Claude API call + safety validation
+│   ├── models/schemas.py  # Pydantic request/response models
+│   └── routers/query.py   # API endpoints
+├── requirements.txt
+└── .env.example
+
+API Endpoints
+Method	Path	What it does
+POST	/api/query	Ask a question → get SQL + results
+GET	/api/schema	View the schema sent to Claude
+POST	/api/schema/refresh	Reload schema from DB
+GET	/health	DB connection check
+
+New file layout
+app/agent/
+  state.py          — AgentState TypedDict (shared across all nodes)
+  ollama_client.py  — async Ollama wrapper; strips Qwen3 <think> tokens
+  prompts.py        — 3 separate prompts: Router, SQL Generator, Formatter
+  nodes.py          — 6 node functions
+  graph.py          — LangGraph StateGraph wiring
+
+
+Pipeline flow (matches your diagram exactly)
+[1] table_router       → Qwen3 reads compact summary, returns JSON array of table names
+[2] schema_fetcher     → fetches full DDL for those tables only (cached per-table)
+[3] sql_generator      → Qwen3 writes SELECT; includes prior error on retry
+[4] validator          → MySQL EXPLAIN dry-run
+        ↓ pass                        ↓ fail (retry_count < MAX_RETRIES)
+[5] executor           ←──────────────┘ loop back to [3]
+        ↓                              ↓ fail (retries exhausted) → [6]
+[6] result_formatter   → Qwen3 summarizes results (or explains the failure)
+Run it
+
+cp .env.example .env
+# fill in DB_HOST, DB_USER, DB_PASSWORD, leave OLLAMA_BASE_URL=http://localhost:11434
+
+conda activate SqlAgentEnv
+uvicorn app.main:app --reload
+Example call
+
+curl -X POST http://localhost:8000/api/query \
+  -H "Content-Type: application/json" \
+  -d '{"question": "Top 10 facilities by overall fmeasure in BHG for last 30 days"}'
+Response includes: relevant_tables, sql, rows, row_count, truncated, formatted_answer.
+
